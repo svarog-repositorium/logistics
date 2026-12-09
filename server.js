@@ -323,14 +323,17 @@ R('GET', '/api/audit\\.csv', 'logist', async (req, res) => {
 });
 
 const PUB = path.join(__dirname, 'public');
+const DAY = 'public, max-age=86400';
+const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'],
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml', DAY], '/favicon.ico': ['favicon-32.png', 'image/png', DAY], '/favicon-32.png': ['favicon-32.png', 'image/png', DAY], '/icon-180.png': ['icon-180.png', 'image/png', DAY] };
 http.createServer(async (req, res) => {
   res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'");
   try {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     if (req.method === 'GET' && !p.startsWith('/api/') && !p.startsWith('/photos/')) {
-      const f = { '/': 'index.html', '/app.js': 'app.js' }[p]; if (!f) return send(res, 404, { error: 'Не знайдено' });
-      res.writeHead(200, { 'Content-Type': f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(fs.readFileSync(path.join(PUB, f)));
+      const f = STATIC[p]; if (!f) return send(res, 404, { error: 'Не знайдено' });
+      res.writeHead(200, { 'Content-Type': f[1], 'Cache-Control': f[2] || 'no-cache' }); return res.end(fs.readFileSync(path.join(PUB, f[0])));
     }
     for (const r of routes) {
       const m = r.m === req.method && p.match(r.re); if (!m) continue;
