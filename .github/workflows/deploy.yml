@@ -1,0 +1,58 @@
+# Автодеплой: кожен пуш у main оновлює /opt/logistics на сервері.
+# Працює на self-hosted runner, встановленому на самому сервері.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  APP_DIR: /opt/logistics
+  COMPOSE_FILE: docker-compose.local.yml
+  APP_URL: http://localhost:3015/
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Оновити код
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $AUTH" fetch origin main
+          git reset --hard origin/main
+          git log -1 --oneline
+
+      # Якщо образ не збирається, деплой зупиняється, а стара версія продовжує працювати.
+      - name: Зібрати образ і перевірити код
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          docker compose -f "$COMPOSE_FILE" build
+          docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T app node --check server.js
+          docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T app node --check backup.js
+
+      - name: Перезапустити
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          docker compose -f "$COMPOSE_FILE" up -d
+          docker image prune -f
+
+      - name: Перевірити, що застосунок відповідає
+        run: |
+          for i in $(seq 1 20); do
+            if curl -fsS -o /dev/null "$APP_URL"; then echo "OK"; exit 0; fi
+            sleep 3
+          done
+          echo "Застосунок не відповідає на $APP_URL"
+          docker compose -f "$APP_DIR/$COMPOSE_FILE" --project-directory "$APP_DIR" logs --tail 50 app
+          exit 1
