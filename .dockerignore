@@ -1,0 +1,6 @@
+data
+backups
+.env
+node_modules
+.git
+*.zip

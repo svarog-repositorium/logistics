@@ -1,0 +1,39 @@
+# Робочий запуск: застосунок + HTTPS (Caddy) + щодобові резервні копії.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      ADMIN_LOGIN: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Вкажіть ADMIN_PASSWORD у файлі .env}
+      COOKIE_SECURE: "1"
+      TRUST_PROXY: "1"
+      INTAKE_TOKEN: ${INTAKE_TOKEN:-}
+    volumes:
+      - appdata:/data
+  backup:
+    build: .
+    restart: unless-stopped
+    user: root
+    command: ["node", "backup.js"]
+    environment:
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - appdata:/data:ro
+      - ./backups:/backups
+    depends_on: [app]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?Вкажіть DOMAIN у файлі .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [app]
+volumes:
+  appdata:
+  caddydata:
+  caddyconfig:

@@ -1,0 +1,23 @@
+# Пробний запуск на своєму комп'ютері без домену й HTTPS: docker compose -f docker-compose.local.yml up --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports: ["3015:3000"]
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Вкажіть ADMIN_PASSWORD у файлі .env}
+    volumes:
+      - appdata:/data
+  backup:
+    build: .
+    restart: unless-stopped
+    user: root
+    command: ["node", "backup.js"]
+    environment:
+      BACKUP_KEEP: 14
+    volumes:
+      - appdata:/data
+      - ./backups:/backups
+    depends_on: [app]
+volumes:
+  appdata:
