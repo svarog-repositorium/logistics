@@ -41,6 +41,15 @@ jobs:
           docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T app node --check server.js
           docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T app node --check backup.js
 
+      # Копія бази й фото перед оновленням: backups/predeploy/, зберігаються останні 10.
+      - name: Резервна копія перед оновленням
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T -e BACKUP_DIR=/backups/predeploy -e BACKUP_KEEP=10 backup node backup.js --once
+          F=$(docker compose -f "$COMPOSE_FILE" run --rm --no-deps -T backup find /backups/predeploy -name 'backup-*.tar.gz' -mmin -3)
+          if [ -z "$F" ]; then echo "Резервну копію не створено — оновлення зупинено"; exit 1; fi
+          echo "Копія: $F"
+
       - name: Перезапустити
         working-directory: ${{ env.APP_DIR }}
         run: |

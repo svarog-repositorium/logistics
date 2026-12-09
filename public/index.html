@@ -2,31 +2,55 @@
 <html lang="uk"><head><meta charset="utf-8"><title>Рейси</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
-:root{--bg:#eef0f2;--card:#fff;--ink:#1b2127;--mute:#5d6872;--line:#d5dade;--btn:#f3f5f6;--load:#1d5fd1;--road:#b86e00;--unload:#14804a;--done:#5b3fb0;--on:#fff;--err:#c0392b}
-@media (prefers-color-scheme:dark){:root{--bg:#12161a;--card:#1c2228;--ink:#eef1f3;--mute:#9aa6b0;--line:#323b43;--btn:#252d34;--load:#6ea2ff;--road:#ffb84d;--unload:#52d28c;--done:#b9a2ff;--on:#101418;--err:#ff7b6b}}
+:root{--bg:#eef0f2;--card:#fff;--ink:#1b2127;--mute:#5d6872;--line:#d5dade;--btn:#f3f5f6;--load:#1d5fd1;--road:#b86e00;--unload:#14804a;--done:#5b3fb0;--on:#fff;--err:#c0392b;--errbg:#fdecea;--ok:#14804a}
+@media (prefers-color-scheme:dark){:root{--bg:#12161a;--card:#1c2228;--ink:#eef1f3;--mute:#9aa6b0;--line:#323b43;--btn:#252d34;--load:#6ea2ff;--road:#ffb84d;--unload:#52d28c;--done:#b9a2ff;--on:#101418;--err:#ff7b6b;--errbg:#3a1f1c;--ok:#52d28c}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
-main{max-width:560px;margin:0 auto;padding:16px 14px 40px}h1{font-size:26px;margin:6px 2px 4px}.sub{margin:0 2px 14px;color:var(--mute)}
+main{max-width:560px;margin:0 auto;padding:16px 14px 40px}body.wide main{max-width:820px}
+h1{font-size:26px;margin:6px 2px 4px}.sub{margin:0 2px 14px;color:var(--mute)}
 .panel,.order{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
 h2{font-size:18px;margin:0 0 10px}label{display:block;font-size:14px;color:var(--mute);margin:0 0 8px}
-input,select{display:block;width:100%;margin-top:3px;padding:11px 10px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:16px inherit}
-button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,.add:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+input,select,textarea{display:block;width:100%;min-width:0;margin-top:3px;padding:11px 10px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:16px inherit}
+textarea{resize:vertical;min-height:44px}
+label.check{display:flex;align-items:center;gap:8px;color:var(--ink);margin:4px 0 12px}label.check input{width:auto;margin:0;transform:scale(1.3)}
+button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.add:focus-within,a:focus-visible,summary:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .go{width:100%;min-height:50px;border:0;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:600}
-.tabs{display:flex;border:2px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:14px}.tabs button{flex:1;border:0;padding:10px;background:var(--btn);color:var(--ink);font-weight:600}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.bar{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.out{border:2px solid var(--line);background:var(--btn);color:var(--ink);border-radius:8px;padding:7px 12px}
-.msg{min-height:20px;font-size:14px;color:var(--mute);margin:0 2px 10px}.msg.err{color:var(--err)}
-.order{border-left:6px solid var(--line)}.order[data-s=load]{border-left-color:var(--load)}.order[data-s=road]{border-left-color:var(--road)}.order[data-s=unload]{border-left-color:var(--unload)}.order[data-s=done]{border-left-color:var(--done);opacity:.75}
-.top{display:flex;justify-content:space-between;align-items:baseline}.num{font-size:20px;font-weight:700}.badge{font-size:13px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--btn);color:var(--mute)}
+.tabs{display:flex;flex-wrap:wrap;border:2px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:14px}.tabs button{flex:1 1 auto;border:0;padding:10px 8px;background:var(--btn);color:var(--ink);font-weight:600}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.out,.sm{border:2px solid var(--line);background:var(--btn);color:var(--ink);border-radius:8px;padding:7px 12px;font-size:14px;font-weight:600;text-decoration:none;display:inline-block}
+.msg{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);max-width:min(92vw,520px);margin:0;padding:10px 16px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:15px;box-shadow:0 4px 18px rgba(0,0,0,.25);z-index:8}.msg:empty{display:none}.msg.err{background:var(--err);color:#fff}
+.order{border-left:6px solid var(--line)}.order[data-s=load]{border-left-color:var(--load)}.order[data-s=road]{border-left-color:var(--road)}.order[data-s=unload]{border-left-color:var(--unload)}.order[data-s=done]{border-left-color:var(--done)}
+.order[data-late]{border-color:var(--err);border-left-color:var(--err)}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}.num{font-size:20px;font-weight:700}.badge{font-size:13px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--btn);color:var(--mute)}
+.late{display:block;margin:8px 0 0;padding:6px 10px;border-radius:8px;background:var(--errbg);color:var(--err);font-weight:600;font-size:14px}
 .route{margin:8px 0 2px;font-weight:600}.meta{color:var(--mute);font-size:14px}.time{font-size:13px;color:var(--mute);min-height:18px;margin:8px 0}
+.money{font-size:14px;margin-top:4px}.money .unpaid{color:var(--err);font-weight:600}.money .paid{color:var(--ok);font-weight:600}
+.calls{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.calls a{flex:1 1 140px;text-align:center;padding:10px 8px;border:2px solid var(--line);border-radius:10px;background:var(--btn);color:var(--ink);text-decoration:none;font-weight:600;font-size:14px}
 .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}.btns button{min-height:56px;border:2px solid var(--line);background:var(--btn);color:var(--ink);border-radius:10px;font-weight:600;font-size:15px;padding:6px 4px}
 .btns [data-k=done]{grid-column:1/-1;min-height:48px}.btns button[aria-pressed=true]{color:var(--on);border-color:transparent}
-[data-k=load][aria-pressed=true]{background:var(--load)!important}[data-k=road][aria-pressed=true]{background:var(--road)!important}[data-k=unload][aria-pressed=true]{background:var(--unload)!important}[data-k=done][aria-pressed=true]{background:var(--done)!important}
-.photos{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.th{position:relative;width:76px;height:76px}.th img{width:100%;height:100%;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:pointer}
+.btns.small{grid-template-columns:repeat(5,1fr)}.btns.small button{min-height:40px;font-size:13px}.btns.small [data-k=done]{grid-column:auto;min-height:40px}
+[data-k=load][aria-pressed=true]{background:var(--load)!important}[data-k=road][aria-pressed=true]{background:var(--road)!important}[data-k=unload][aria-pressed=true]{background:var(--unload)!important}[data-k=done][aria-pressed=true]{background:var(--done)!important}[data-k=""][aria-pressed=true]{background:var(--mute)!important}
+.photos{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.th{position:relative;width:76px}.th img{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:pointer;display:block}.th .k{font-size:12px;color:var(--mute);text-align:center;margin-top:2px}
 .x{position:absolute;top:-7px;right:-7px;width:26px;height:26px;border-radius:50%;border:0;background:var(--ink);color:var(--bg)}
 .add{position:relative;width:76px;height:76px;border:2px dashed var(--mute);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:13px;color:var(--mute);cursor:pointer}.add input{position:absolute;opacity:0;width:1px;height:1px}
+.kind{width:auto;display:inline-block;padding:6px 8px;font-size:14px;margin:0 0 8px}
+.docs{font-size:13px;margin-top:6px}.docs .miss{color:var(--err);font-weight:600}
 .del{margin-top:12px;border:2px solid var(--line);background:var(--btn);color:var(--ink);border-radius:8px;padding:8px 12px;font-size:14px;font-weight:600}.del[data-a="1"]{border-color:var(--err);color:var(--err)}
+.acts{display:flex;flex-wrap:wrap;gap:8px}.acts .del{margin-top:12px}
+details{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}summary{cursor:pointer;color:var(--mute);font-size:14px;font-weight:600}
+.cm{font-size:14px;margin:6px 0;padding:8px 10px;border-radius:10px;background:var(--btn)}.cm.lg{border-left:3px solid var(--ink)}.cm .who{font-size:12px;color:var(--mute);margin-bottom:2px}
+.cmform{display:flex;gap:8px;align-items:flex-end;margin-top:8px}.cmform textarea{margin:0}.cmform button{flex:none;min-height:44px}
+.hist{margin:6px 0 0;padding-left:18px;font-size:14px}.hist li{margin:2px 0}
 .sep{font-size:18px;color:var(--mute);margin:20px 2px 10px}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}.filters label{margin:0}.filters input,.filters select{padding:8px;font-size:15px}
+.dates{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin-top:8px}.dates label{margin:0}.dates input{padding:8px;font-size:15px;min-width:0}
+.count{font-size:14px;color:var(--mute);margin:0 2px 10px}
+.drv{display:flex;justify-content:space-between;align-items:center;gap:8px}.free{color:var(--ok);font-weight:600;font-size:14px}.busy{color:var(--road);font-weight:600;font-size:14px}
+.drv-orders{margin:6px 0 0;padding-left:18px;font-size:14px;color:var(--mute)}.drv-orders .bad{color:var(--err);font-weight:600}
+.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left;white-space:normal}th{color:var(--mute);font-weight:600}tr.tot td{font-weight:700;border-top:2px solid var(--ink)}
+.chip{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--errbg);color:var(--err);margin-left:6px}
+.inline{display:flex;gap:8px;margin-top:10px}.inline input{margin:0}.inline button{flex:none}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.88);display:none;align-items:center;justify-content:center;z-index:9;padding:20px}.ov.on{display:flex}.ov img{max-width:100%;max-height:100%;border-radius:8px}.ov button{position:absolute;top:14px;right:14px;background:#fff;color:#000;border:0;border-radius:99px;padding:10px 16px}
+@media (max-width:560px){.filters{grid-template-columns:1fr 1fr}.filters .q{grid-column:1/-1}.dates{grid-template-columns:1fr 1fr}.dates button{grid-column:1/-1}.btns.small{grid-template-columns:repeat(3,1fr)}}
 [hidden]{display:none!important}
 </style></head><body><main>
 <section id="login" hidden>
@@ -41,15 +65,29 @@ button{font:inherit;cursor:pointer}button:focus-visible,input:focus-visible,sele
 <section id="app" hidden>
   <div class="bar"><h1 id="h1"></h1><button class="out" id="out" type="button">Вийти</button></div>
   <p class="sub" id="sub"></p>
-  <div class="tabs" id="ltabs" hidden><button type="button" data-t="orders" aria-pressed="true">Рейси</button><button type="button" data-t="users" aria-pressed="false">Користувачі</button><button type="button" data-t="audit" aria-pressed="false">Журнал</button></div>
+  <div class="tabs" id="ltabs" hidden><button type="button" data-t="orders" aria-pressed="true">Рейси</button><button type="button" data-t="drivers" aria-pressed="false">Водії</button><button type="button" data-t="report" aria-pressed="false">Звіт</button><button type="button" data-t="users" aria-pressed="false">Користувачі</button><button type="button" data-t="audit" aria-pressed="false">Журнал</button></div>
   <div id="p-orders">
-    <section class="panel" id="oform" hidden><h2>Новий рейс</h2>
-      <label>Номер заявки (порожньо — присвоїться автоматично)<input id="f-num" autocomplete="off"></label>
-      <div class="row"><label>Звідки<input id="f-from"></label><label>Куди<input id="f-to"></label></div>
-      <label>Вантаж<input id="f-cargo"></label>
-      <div class="row"><label>Телефон завантаження<input id="f-lph" type="tel" inputmode="tel" autocomplete="off"></label><label>Телефон розвантаження<input id="f-uph" type="tel" inputmode="tel" autocomplete="off"></label></div><label>Водій<select id="f-driver"></select></label>
-      <button class="go" id="f-go" type="button">Видати рейс</button></section>
+    <div class="bar" style="margin-bottom:12px"><button class="sm" id="new" type="button" hidden>+ Новий рейс</button><div class="tabs" id="vtabs" style="margin:0;flex:1;max-width:320px"><button type="button" data-v="active" aria-pressed="true">Активні</button><button type="button" data-v="archive" aria-pressed="false">Архів</button></div></div>
+    <div id="oform"></div>
+    <section class="panel" id="filters" hidden>
+      <div class="filters">
+        <label class="q">Пошук<input id="q" type="search" placeholder="Номер, місто, вантаж, клієнт…" autocomplete="off"></label>
+        <label>Водій<select id="fd"></select></label>
+        <label>Статус<select id="fs"><option value="">Усі</option><option value="new">Не розпочато</option><option value="load">Завантаження</option><option value="road">В дорозі</option><option value="unload">Розвантаження</option><option value="late">Запізнюються</option></select></label>
+      </div>
+      <div class="dates"><label>Дата з<input id="ff" type="date"></label><label>по<input id="ft" type="date"></label><button class="sm" id="fx" type="button">Скинути</button></div>
+    </section>
+    <p class="count" id="count"></p>
     <div id="list"></div>
+  </div>
+  <div id="p-drivers" hidden><div id="dlist"></div></div>
+  <div id="p-report" hidden>
+    <section class="panel"><h2>Звіт за період</h2>
+      <div class="dates" style="margin:0 0 10px"><label>З<input id="rf" type="date"></label><label>по<input id="rt" type="date"></label><button class="sm" id="rgo" type="button">Показати</button></div>
+      <div class="acts" style="margin-bottom:6px"><button class="sm" id="rm0" type="button">Цей місяць</button><button class="sm" id="rm1" type="button">Минулий місяць</button><a class="sm" id="rcsv" href="/api/report.csv">Завантажити CSV (Excel)</a></div>
+      <p class="meta" style="margin:6px 0 0">Рейси враховуються за плановою датою завантаження, а якщо її немає — за датою створення.</p>
+    </section>
+    <section class="panel"><div class="tbl" id="rtable"></div></section>
   </div>
   <div id="p-users" hidden>
     <section class="panel"><h2>Новий користувач</h2>
