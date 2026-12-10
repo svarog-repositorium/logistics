@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, num TEXT NOT NULL, fro
 CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id INTEGER, user_name TEXT, action TEXT NOT NULL, detail TEXT, ip TEXT);
 CREATE TABLE IF NOT EXISTS status_log(id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, status TEXT, at INTEGER NOT NULL, user_id INTEGER, user_name TEXT);
-CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER, user_name TEXT, role TEXT, text TEXT NOT NULL, at INTEGER NOT NULL);`);
+CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, user_id INTEGER, user_name TEXT, role TEXT, text TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS odometer(id INTEGER PRIMARY KEY, driver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL, value INTEGER, photo TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS i_odo_driver ON odometer(driver_id); CREATE INDEX IF NOT EXISTS i_odo_order ON odometer(order_id);`);
 
 // Міграції: нові стовпці додаються до наявної бази, дані не змінюються.
 function addCols(table, defs) {
@@ -78,12 +80,13 @@ const Q = {
   photos: db.prepare('SELECT id,at,kind FROM photos WHERE order_id=? ORDER BY at'),
   comments: db.prepare('SELECT id,user_name AS user,role,text,at FROM comments WHERE order_id=? ORDER BY at'),
   history: db.prepare('SELECT status,at,user_name AS user FROM status_log WHERE order_id=? ORDER BY at,id'),
+  odo: db.prepare('SELECT id,value,photo,at FROM odometer WHERE order_id=? ORDER BY at,id'),
 };
 const orderRow = (o) => ({
   id: o.id, num: o.num, from: o.from_pt, to: o.to_pt, cargo: o.cargo, loadPhone: o.load_phone, unloadPhone: o.unload_phone,
   client: o.client, clientPhone: o.client_phone, price: o.price, paid: !!o.paid, loadAt: o.load_at, unloadAt: o.unload_at,
   driverId: o.driver_id, driver: o.driver, status: o.status, statusAt: o.status_at, created: o.created,
-  photos: Q.photos.all(o.id), comments: Q.comments.all(o.id), history: Q.history.all(o.id),
+  photos: Q.photos.all(o.id), comments: Q.comments.all(o.id), history: Q.history.all(o.id), odo: Q.odo.all(o.id),
 });
 const SEL = 'SELECT o.*, u.name AS driver FROM orders o JOIN users u ON u.id=o.driver_id';
 
@@ -239,6 +242,52 @@ R('GET', '/photos/([0-9a-f-]{36})', 'any', async (req, res, me, m) => {
   fs.createReadStream(path.join(DATA, 'photos', m[1] + '.jpg')).pipe(res);
 });
 
+// ---------- Одометр ----------
+// Водій надсилає показник: цифру (?value=), фото (тіло запиту, JPEG) або обидва; ?order= — рейс, до якого він належить.
+const km = (v) => Number(v).toLocaleString('uk-UA') + ' км';
+R('POST', '/api/odometer', 'driver', async (req, res, me) => {
+  const q = query(req), raw = String(q.get('value') || '').replace(/[\s ]/g, '');
+  const value = raw === '' ? null : /^\d{1,7}$/.test(raw) ? +raw : NaN;
+  if (Number.isNaN(value)) return send(res, 400, { error: 'Показник одометра — ціле число кілометрів (до 7 цифр).' });
+  let order = null;
+  if (q.get('order')) { order = mine(me, +q.get('order')); if (!order) return send(res, 404, { error: 'Рейс не знайдено.' }); }
+  const buf = await readBody(req, 8e6);
+  if (buf.length && (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8)) return send(res, 400, { error: 'Потрібне фото у форматі JPEG.' });
+  if (value === null && !buf.length) return send(res, 400, { error: 'Вкажіть показник або додайте фото одометра.' });
+  const prev = db.prepare('SELECT value FROM odometer WHERE driver_id=? AND value IS NOT NULL ORDER BY id DESC LIMIT 1').get(me.id);
+  let photo = null;
+  if (buf.length) { photo = crypto.randomUUID(); fs.writeFileSync(path.join(DATA, 'photos', photo + '.jpg'), buf); }
+  db.prepare('INSERT INTO odometer(driver_id,order_id,value,photo,at) VALUES(?,?,?,?,?)').run(me.id, order ? order.id : null, value, photo, Date.now());
+  log(req, me, 'odometer', [value !== null ? km(value) : 'лише фото', photo && value !== null ? '+ фото' : '', order ? '(' + order.num + ')' : ''].filter(Boolean).join(' '));
+  send(res, 201, { warn: prev && value !== null && value < prev.value ? `Показник менший за попередній (${km(prev.value)}). Перевірте, чи немає помилки.` : '' });
+});
+// Історія показників: логіст — будь-якого водія (?driver=), водій — лише свої.
+R('GET', '/api/odometer', 'any', async (req, res, me) => {
+  const q = query(req), drv = me.role === 'driver' ? me.id : +q.get('driver') || 0, lim = Math.min(Math.max(+q.get('limit') || 20, 1), 200);
+  const rows = db.prepare('SELECT d.id,d.driver_id AS driverId,d.value,d.photo,d.at,o.num FROM odometer d LEFT JOIN orders o ON o.id=d.order_id' + (drv ? ' WHERE d.driver_id=?' : '') + ' ORDER BY d.id DESC LIMIT ?').all(...(drv ? [drv, lim] : [lim]));
+  send(res, 200, rows);
+});
+// Останній показник кожного водія (для колонок логіста): останній запис і останнє число.
+R('GET', '/api/odometer/last', 'logist', async (req, res) => {
+  const last = db.prepare('SELECT d.driver_id AS driverId,d.value,d.photo,d.at,o.num FROM odometer d LEFT JOIN orders o ON o.id=d.order_id WHERE d.id IN (SELECT MAX(id) FROM odometer GROUP BY driver_id)').all();
+  const num = db.prepare('SELECT driver_id AS driverId,value,at FROM odometer WHERE id IN (SELECT MAX(id) FROM odometer WHERE value IS NOT NULL GROUP BY driver_id)').all();
+  send(res, 200, last.map((r) => { const n = num.find((x) => x.driverId === r.driverId); return { ...r, lastValue: n ? n.value : null, lastValueAt: n ? n.at : null }; }));
+});
+R('DELETE', '/api/odometer/(\\d+)', 'any', async (req, res, me, m) => {
+  const r = db.prepare('SELECT * FROM odometer WHERE id=?').get(+m[1]);
+  if (!r || (me.role === 'driver' && r.driver_id !== me.id)) return send(res, 404, { error: 'Показник не знайдено.' });
+  db.prepare('DELETE FROM odometer WHERE id=?').run(r.id);
+  if (r.photo) fs.rm(path.join(DATA, 'photos', r.photo + '.jpg'), () => {});
+  log(req, me, 'odometer_del', r.value !== null ? km(r.value) : 'фото');
+  send(res, 200, {});
+});
+R('GET', '/odometer/([0-9a-f-]{36})', 'any', async (req, res, me, m) => {
+  const r = db.prepare('SELECT * FROM odometer WHERE photo=?').get(m[1]);
+  if (!r || (me.role === 'driver' && r.driver_id !== me.id)) return send(res, 404, { error: 'Не знайдено' });
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(path.join(DATA, 'photos', m[1] + '.jpg')).pipe(res);
+});
+
 // ---------- Користувачі ----------
 R('GET', '/api/users', 'logist', async (req, res) => send(res, 200, db.prepare('SELECT id,login,name,role,active FROM users ORDER BY role,active DESC,name').all().map((u) => ({ ...u, active: !!u.active }))));
 R('POST', '/api/users', 'logist', async (req, res, me) => {
@@ -278,6 +327,7 @@ R('DELETE', '/api/users/(\\d+)', 'logist', async (req, res, me, m) => {
   if (lastLogist(u)) return send(res, 400, { error: 'Це останній активний логіст.' });
   const n = db.prepare('SELECT COUNT(*) AS n FROM orders WHERE driver_id=?').get(u.id).n;
   if (n) return send(res, 409, { error: `У водія є рейси (${n}), тому його не можна видалити — заблокуйте замість цього.` });
+  for (const r of db.prepare('SELECT photo FROM odometer WHERE driver_id=? AND photo IS NOT NULL').all(u.id)) fs.rm(path.join(DATA, 'photos', r.photo + '.jpg'), () => {});
   db.prepare('DELETE FROM users WHERE id=?').run(u.id);
   log(req, me, 'user_delete', `${u.login} (${u.name})`);
   send(res, 200, {});
@@ -331,7 +381,7 @@ http.createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'");
   try {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
-    if (req.method === 'GET' && !p.startsWith('/api/') && !p.startsWith('/photos/')) {
+    if (req.method === 'GET' && !p.startsWith('/api/') && !p.startsWith('/photos/') && !p.startsWith('/odometer/')) {
       const f = STATIC[p]; if (!f) return send(res, 404, { error: 'Не знайдено' });
       res.writeHead(200, { 'Content-Type': f[1], 'Cache-Control': f[2] || 'no-cache' }); return res.end(fs.readFileSync(path.join(PUB, f[0])));
     }

@@ -10,6 +10,9 @@ let orders = [], archive = null, users = [], view = 'active', tab = 'orders';
 let editing = null, armed = null, creating = null; // creating — початкові значення форми нового рейсу або null
 const busy = {}, drafts = {}, kindSel = {}, openHist = new Set();
 let uEdit = null; // { id, field } — відкрите поле редагування користувача
+let odoLast = {}, odoMine = [], odoOpen = false, odoFile = null, odoBusy = false; // одометр
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+let layout = store.get('layout') === 'list' ? 'list' : 'cols'; // вигляд активних рейсів у логіста: колонки по водіях або список
 
 function say(t, err) { const m = $('msg'); m.textContent = t || ''; m.className = 'msg' + (err ? ' err' : ''); clearTimeout(mt); if (t) mt = setTimeout(() => { m.textContent = ''; }, 6000); }
 async function api(method, url, body, raw) {
@@ -21,13 +24,14 @@ async function api(method, url, body, raw) {
 }
 const act = (fn) => async () => { try { await fn(); } catch (e) { say(e.message, true); } };
 const fmt = (t) => new Date(t).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const kmf = (v) => Number(v).toLocaleString('uk-UA') + ' км';
 const money = (v) => Number(v).toLocaleString('uk-UA', { maximumFractionDigits: 2 }) + ' грн';
 const pad = (n) => String(n).padStart(2, '0');
 const toLocal = (t) => { if (!t) return ''; const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const toDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromLocal = (v) => (v ? new Date(v).getTime() : '');
 const isLg = () => me && me.role === 'logist';
-const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#list,#oform,#ulist'); };
+const typing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#list,#oform,#ulist,#odo'); };
 
 // ---------- Запізнення ----------
 function lateText(o, now = Date.now()) {
@@ -45,7 +49,8 @@ function show() {
   const lg = isLg();
   $('h1').textContent = lg ? 'Рейси: логіст' : 'Мої рейси';
   $('sub').textContent = lg ? me.name : 'Привіт, ' + me.name + '. Оберіть статус і додайте фото.';
-  $('ltabs').hidden = !lg; $('new').hidden = !lg; $('filters').hidden = !lg;
+  $('ltabs').hidden = !lg; $('new').hidden = !lg; $('filters').hidden = !lg; $('ltog').hidden = !lg; $('odo').hidden = lg;
+  odoOpen = false; odoFile = null; if (!lg) loadOdo(); setLayout(layout, true);
   view = 'active'; archive = null; setTab('orders'); setView('active');
   if (lg) loadUsers();
   timer = setInterval(() => { if (document.hidden || view === 'archive' || Object.keys(busy).length || editing || creating || typing()) return; load(true); }, 10000);
@@ -53,6 +58,7 @@ function show() {
 async function load(quiet) {
   try {
     if (view === 'archive') archive = await api('GET', '/api/orders?archive=1');
+    else if (isLg()) { const [o, d] = await Promise.all([api('GET', '/api/orders'), api('GET', '/api/odometer/last')]); orders = o; odoLast = Object.fromEntries(d.map((x) => [x.driverId, x])); }
     else orders = await api('GET', '/api/orders');
     if (tab === 'orders') draw(); if (tab === 'drivers') drawDrivers();
   } catch (e) { if (!quiet) say(e.message, true); }
@@ -118,7 +124,7 @@ function card(o) {
   const top = el('div', 'top'); top.append(el('span', 'num', o.num), el('span', 'badge', o.status ? L[o.status] : 'Не розпочато')); c.append(top);
   if (late) c.append(el('span', 'late', late));
   c.append(el('div', 'route', o.from + ' → ' + o.to));
-  const meta = [o.cargo, o.client && 'Клієнт: ' + o.client, !dr && 'Водій: ' + o.driver].filter(Boolean).join(' · '); if (meta) c.append(el('div', 'meta', meta));
+  const meta = [o.cargo, o.client && 'Клієнт: ' + o.client, !dr && !boardOn() && 'Водій: ' + o.driver].filter(Boolean).join(' · '); if (meta) c.append(el('div', 'meta', meta));
   const plan = [o.loadAt && 'завантаження ' + fmt(o.loadAt), o.unloadAt && 'розвантаження ' + fmt(o.unloadAt)].filter(Boolean);
   if (plan.length) c.append(el('div', 'meta', 'План: ' + plan.join(' · ')));
   if (!dr && (o.price != null || o.paid)) {
@@ -153,6 +159,15 @@ function card(o) {
     const d = el('div', 'docs'); if (has.has('ttn') || has.has('cmr')) d.append('Документи: ' + ['ttn', 'cmr'].filter((k) => has.has(k)).map((k) => KINDS[k]).join(', '));
     else d.append(el('span', 'miss', 'Немає фото документів (ТТН/CMR)'));
     c.append(d);
+  }
+  // Одометр по рейсу
+  if (o.odo && o.odo.length) {
+    const vals = o.odo.filter((r) => r.value != null), od = el('div', 'odo-line');
+    let t = 'Одометр: ' + (vals.length ? vals.map((r) => Number(r.value).toLocaleString('uk-UA')).join(' → ') + ' км' : 'лише фото');
+    if (vals.length > 1 && vals[vals.length - 1].value >= vals[0].value) t += ' · пробіг ' + kmf(vals[vals.length - 1].value - vals[0].value);
+    od.append(t);
+    o.odo.filter((r) => r.photo).forEach((r) => { const im = el('img'); im.src = '/odometer/' + r.photo; im.alt = 'Фото одометра ' + fmt(r.at); im.title = fmt(r.at) + (r.value != null ? ' · ' + kmf(r.value) : ''); im.onclick = () => { $('big').src = im.src; $('ov').classList.add('on'); }; od.append(im); });
+    c.append(od);
   }
   // Коментарі
   const cd = el('details'); cd.open = o.comments.length > 0 || !!drafts[o.id];
@@ -209,8 +224,50 @@ function draw() {
   $('count').textContent = src.length ? (list.length === src.length ? `Рейсів: ${src.length}` : `Показано ${list.length} з ${src.length}`) + (lateN ? ` · запізнюються: ${lateN}` : '') : '';
   if (view === 'archive' && !archive) box.append(el('p', 'meta', 'Завантаження…'));
   else if (!src.length) box.append(el('p', 'meta', view === 'archive' ? 'Завершених рейсів ще немає.' : !isLg() ? 'Для вас поки немає рейсів.' : 'Активних рейсів немає. Натисніть «+ Новий рейс».'));
-  else if (!list.length) box.append(el('p', 'meta', 'Нічого не знайдено за цими фільтрами.'));
+  else if (!list.length && !boardOn()) box.append(el('p', 'meta', 'Нічого не знайдено за цими фільтрами.'));
+  document.body.classList.toggle('full', boardOn());
+  if (boardOn()) return drawBoard(box, list);
   list.forEach((o) => box.append(card(o)));
+}
+// ---------- Колонки: одна колонка — один водій ----------
+const boardOn = () => isLg() && view === 'active' && layout === 'cols' && tab === 'orders';
+function odoText(d) {
+  const r = odoLast[d]; if (!r) return null;
+  const s = el('div', 'col-odo');
+  s.append(r.lastValue != null ? 'Одометр: ' + kmf(r.lastValue) + ' · ' + fmt(r.lastValueAt) : 'Одометр: лише фото · ' + fmt(r.at));
+  if (r.photo) { const a = btn('linkbtn', 'фото', () => { $('big').src = '/odometer/' + r.photo; $('ov').classList.add('on'); }); s.append(' · ', a); }
+  return s;
+}
+function drawBoard(box, list) {
+  const fd = +$('fd').value;
+  // Колонки: активні водії + заблоковані, у яких ще є активні рейси
+  let drs = users.filter((u) => u.role === 'driver' && (u.active || orders.some((o) => o.driverId === u.id)));
+  if (fd) drs = drs.filter((u) => u.id === fd);
+  const board = el('div', 'board');
+  if (!drs.length) { box.append(el('p', 'meta', 'Водіїв ще немає. Створіть їх у вкладці «Користувачі».')); return; }
+  for (const u of drs) {
+    const mine = list.filter((o) => o.driverId === u.id), all = orders.filter((o) => o.driverId === u.id), late = all.filter((o) => lateText(o)).length;
+    const col = el('section', 'col'), h = el('div', 'col-head'), t = el('div', 'col-title');
+    t.append(el('strong', null, u.name));
+    if (!u.active) t.append(el('span', 'chip', 'заблоковано'));
+    h.append(t);
+    const st = el('div', 'col-stat');
+    st.append(el('span', all.length ? 'busy' : 'free', all.length ? 'Рейсів: ' + all.length : 'Вільний'));
+    if (late) st.append(el('span', 'chip', 'запізнюються: ' + late));
+    h.append(st);
+    const od = odoText(u.id); if (od) h.append(od);
+    if (u.active) h.append(btn('sm col-add', '+ Рейс', () => { creating = { driverId: u.id }; drawForm(); window.scrollTo({ top: $('oform').offsetTop - 10, behavior: 'smooth' }); }));
+    col.append(h);
+    if (!mine.length) col.append(el('p', 'meta col-empty', all.length ? 'Немає рейсів за фільтрами' : 'Немає активних рейсів'));
+    mine.forEach((o) => col.append(card(o)));
+    board.append(col);
+  }
+  box.append(board);
+}
+function setLayout(v, silent) {
+  layout = v; store.set('layout', v);
+  [...$('ltog').children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.l === v));
+  if (!silent) draw();
 }
 function shrink(f) {
   return new Promise((ok) => { const u = URL.createObjectURL(f), im = new Image(); im.onerror = () => ok(null); im.onload = () => { const k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u); c.toBlob(ok, 'image/jpeg', 0.8); }; im.src = u; });
@@ -219,6 +276,53 @@ async function upload(id, files, kind) {
   busy[id] = 1; draw();
   for (const f of files) { const b = await shrink(f); if (!b) { say('Не вдалося прочитати фото.', true); continue; } try { await api('POST', `/api/orders/${id}/photos?kind=${encodeURIComponent(kind)}`, b, true); } catch (e) { say(e.message, true); } }
   delete busy[id]; load();
+}
+
+// ---------- Одометр водія ----------
+async function loadOdo() { try { odoMine = await api('GET', '/api/odometer?limit=5'); drawOdo(); } catch (e) { say(e.message, true); } }
+function drawOdo() {
+  const box = $('odo'); box.innerHTML = '';
+  const top = el('div', 'bar'); top.append(el('h2', null, 'Одометр')); box.append(top);
+  const last = odoMine[0], lastNum = odoMine.find((r) => r.value != null);
+  box.append(el('div', 'meta', lastNum ? 'Останній показник: ' + kmf(lastNum.value) + ' · ' + fmt(lastNum.at) + (lastNum.num ? ' · ' + lastNum.num : '') : last ? 'Останнє фото: ' + fmt(last.at) : 'Показників ще немає.'));
+  if (!odoOpen) { const b = btn('go', 'Оновити одометр', () => { odoOpen = true; odoFile = null; drawOdo(); }); b.style.marginTop = '10px'; box.append(b); }
+  else {
+    const f = el('div', 'odo-form');
+    const vl = el('label', null, 'Показник, км'), vi = el('input'); vi.inputMode = 'numeric'; vi.autocomplete = 'off'; vi.placeholder = 'Наприклад, 245310'; vi.maxLength = 9; vl.append(vi);
+    const pl = el('label', 'add wide', odoFile ? '✓ Фото: ' + odoFile.name : '📷 Сфотографувати одометр'), pi = el('input'); pi.type = 'file'; pi.accept = 'image/*'; pi.setAttribute('capture', 'environment');
+    pi.onchange = () => { odoFile = pi.files[0] || null; pl.firstChild.textContent = odoFile ? '✓ Фото: ' + odoFile.name : '📷 Сфотографувати одометр'; }; pl.append(pi);
+    // Рейс: за замовчуванням той, що зараз виконується
+    const ol = el('label', null, 'Рейс'), os = el('select'); ol.append(os); os.append(new Option('Без рейсу', ''));
+    orders.forEach((o) => os.append(new Option(o.num + ': ' + o.from + ' → ' + o.to, o.id)));
+    const cur = [...orders].filter((o) => o.status && o.status !== 'done').sort((a, b) => b.statusAt - a.statusAt)[0] || (orders.length === 1 ? orders[0] : null); if (cur) os.value = cur.id;
+    f.append(vl, pl, ol, el('p', 'meta', 'Можна вказати цифру, додати фото або і те, і інше.'));
+    const save = btn('go', odoBusy ? 'Збереження…' : 'Зберегти', act(async () => {
+      if (odoBusy) return;
+      const v = vi.value.replace(/[\s ]/g, '');
+      if (!v && !odoFile) throw new Error('Вкажіть показник або додайте фото.');
+      if (v && !/^\d{1,7}$/.test(v)) throw new Error('Показник — лише цифри, до 7 знаків.');
+      odoBusy = true; save.textContent = 'Збереження…';
+      try {
+        let blob = null; if (odoFile) { blob = await shrink(odoFile); if (!blob) throw new Error('Не вдалося прочитати фото.'); }
+        const r = await api('POST', `/api/odometer?value=${encodeURIComponent(v)}&order=${encodeURIComponent(os.value)}`, blob, true);
+        odoOpen = false; odoFile = null; say(r.warn || 'Одометр оновлено.', !!r.warn); await loadOdo(); load(true);
+      } finally { odoBusy = false; if (odoOpen) save.textContent = 'Зберегти'; }
+    }));
+    vi.onkeydown = (e) => { if (e.key === 'Enter') save.click(); };
+    const acts = el('div', 'acts'); acts.append(btn('del', 'Скасувати', () => { odoOpen = false; odoFile = null; drawOdo(); }));
+    f.append(save, acts); box.append(f); setTimeout(() => vi.focus());
+  }
+  if (odoMine.length) {
+    const d = el('details'); d.append(el('summary', null, 'Останні показники'));
+    const ul = el('ul', 'hist');
+    odoMine.forEach((r) => {
+      const li = el('li', null, fmt(r.at) + ' — ' + (r.value != null ? kmf(r.value) : 'фото') + (r.num ? ' (' + r.num + ')' : ''));
+      if (r.photo) li.append(' · ', btn('linkbtn', 'фото', () => { $('big').src = '/odometer/' + r.photo; $('ov').classList.add('on'); }));
+      li.append(' · ', btn('linkbtn', 'видалити', act(async () => { await api('DELETE', '/api/odometer/' + r.id); say('Показник видалено.'); loadOdo(); load(true); })));
+      ul.append(li);
+    });
+    d.append(ul); box.append(d);
+  }
 }
 
 // ---------- Водії: хто вільний, хто зайнятий ----------
@@ -232,6 +336,7 @@ function drawDrivers() {
   for (const u of drs) {
     const os = by(u.id), p = el('div', 'panel'), h = el('div', 'drv');
     h.append(el('strong', null, u.name), el('span', os.length ? 'busy' : 'free', os.length ? 'Активних рейсів: ' + os.length : 'Вільний')); p.append(h);
+    const od = odoText(u.id); if (od) p.append(od);
     if (os.length) {
       const ul = el('ul', 'drv-orders');
       os.forEach((o) => { const li = el('li', null, `${o.num}: ${o.from} → ${o.to} · ${o.status ? L[o.status] : 'Не розпочато'}${o.loadAt ? ' · план ' + fmt(o.loadAt) : ''}`); if (lateText(o)) { li.className = 'bad'; li.append(' · запізнюється'); } ul.append(li); });
@@ -289,7 +394,7 @@ function drawUsers() {
 }
 
 // ---------- Журнал ----------
-const AUD = { login: 'Вхід', logout: 'Вихід', login_fail: 'Невдалий вхід', login_blocked: 'Вхід заблоковано (забагато спроб)', status: 'Зміна статусу', photo_add: 'Додано фото', photo_del: 'Видалено фото', order_create: 'Видано рейс', order_delete: 'Видалено рейс', order_edit: 'Змінено рейс', intake: 'Заявка з Google Форми', intake_denied: 'Відхилено запит форми (невірний токен)', user_create: 'Створено користувача', user_edit: 'Змінено користувача', user_password: 'Змінено пароль', user_block: 'Заблоковано користувача', user_unblock: 'Розблоковано користувача', user_delete: 'Видалено користувача', comment: 'Коментар' };
+const AUD = { login: 'Вхід', logout: 'Вихід', login_fail: 'Невдалий вхід', login_blocked: 'Вхід заблоковано (забагато спроб)', status: 'Зміна статусу', photo_add: 'Додано фото', photo_del: 'Видалено фото', order_create: 'Видано рейс', order_delete: 'Видалено рейс', order_edit: 'Змінено рейс', intake: 'Заявка з Google Форми', intake_denied: 'Відхилено запит форми (невірний токен)', user_create: 'Створено користувача', user_edit: 'Змінено користувача', user_password: 'Змінено пароль', user_block: 'Заблоковано користувача', user_unblock: 'Розблоковано користувача', user_delete: 'Видалено користувача', comment: 'Коментар', odometer: 'Одометр', odometer_del: 'Видалено показник одометра' };
 async function loadAudit() {
   try {
     const rows = await api('GET', '/api/audit'), b = $('alist'); b.innerHTML = '';
@@ -303,6 +408,7 @@ function setTab(t) {
   tab = t; armed = null;
   [...$('ltabs').children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.t === t));
   for (const k of ['orders', 'drivers', 'report', 'users', 'audit']) $('p-' + k).hidden = k !== t;
+  document.body.classList.toggle('full', boardOn());
   if (t === 'orders') draw(); if (t === 'drivers') { drawDrivers(); api('GET', '/api/orders').then((x) => { orders = x; drawDrivers(); }).catch(() => {}); } if (t === 'users') loadUsers(); if (t === 'audit') loadAudit();
   if (t === 'report') { if (!$('rf').value) setMonth(0); else loadReport(); }
 }
@@ -312,6 +418,7 @@ function setView(v) {
   draw(); load();
 }
 $('ltabs').onclick = (e) => { if (e.target.dataset.t) setTab(e.target.dataset.t); };
+$('ltog').onclick = (e) => { if (e.target.dataset.l) setLayout(e.target.dataset.l); };
 $('vtabs').onclick = (e) => { if (e.target.dataset.v && e.target.dataset.v !== view) setView(e.target.dataset.v); };
 ['q', 'fd', 'fs', 'ff', 'ft'].forEach((i) => { $(i).oninput = draw; $(i).onchange = draw; });
 $('fx').onclick = () => { ['q', 'fd', 'fs', 'ff', 'ft'].forEach((i) => { $(i).value = ''; }); draw(); };
@@ -320,7 +427,7 @@ $('rgo').onclick = loadReport; $('rm0').onclick = () => setMonth(0); $('rm1').on
 $('rtabs').onclick = (e) => { if (!e.target.dataset.r) return; role = e.target.dataset.r; [...$('rtabs').children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.r === role)); };
 async function doLogin() { try { me = await api('POST', '/api/login', { login: $('l-login').value, password: $('l-pass').value, role }); $('l-pass').value = ''; say(''); show(); } catch (e) { say(e.message, true); } }
 $('l-go').onclick = doLogin; $('l-pass').onkeydown = (e) => { if (e.key === 'Enter') doLogin(); };
-$('out').onclick = async () => { try { await api('POST', '/api/logout'); } catch (e) {} me = null; orders = []; archive = null; users = []; creating = null; editing = null; drawForm(); show(); };
+$('out').onclick = async () => { try { await api('POST', '/api/logout'); } catch (e) {} me = null; orders = []; archive = null; users = []; odoLast = {}; odoMine = []; creating = null; editing = null; drawForm(); show(); };
 $('u-go').onclick = act(async () => { await api('POST', '/api/users', { name: $('u-name').value, login: $('u-login').value, role: $('u-role').value, password: $('u-pass').value }); ['u-name', 'u-login', 'u-pass'].forEach((i) => { $(i).value = ''; }); say('Користувача створено.'); loadUsers(); });
 $('ovx').onclick = () => $('ov').classList.remove('on'); $('ov').onclick = (e) => { if (e.target.id === 'ov') e.target.classList.remove('on'); };
 api('GET', '/api/me').then((u) => { me = u; show(); }).catch(() => { me = null; show(); });
